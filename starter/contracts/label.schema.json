@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Synthetic truth label",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "transaction_id",
+    "is_fraud",
+    "scenario",
+    "label_available_at"
+  ],
+  "properties": {
+    "transaction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "is_fraud": {
+      "type": "boolean"
+    },
+    "scenario": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label_available_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
