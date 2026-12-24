@@ -1,0 +1,12 @@
+{
+  "source": {
+    "topic": "fraud.transactions.raw.v1",
+    "partition": 1,
+    "offset": 251
+  },
+  "reason_code": "INVALID_JSON",
+  "observed_at": "2026-12-23T09:30:02Z",
+  "kind": "INVALID",
+  "watermark": null,
+  "payload_ref": null
+}
