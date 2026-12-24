@@ -1,0 +1,18 @@
+{
+  "version": "rules-v1",
+  "experimental_synthetic_only": true,
+  "weights": {
+    "DEMO_HIGH_AMOUNT": 35,
+    "DEMO_VELOCITY": 30,
+    "DEMO_NEW_DEVICE": 15,
+    "DEMO_COUNTRY_CHANGE": 20
+  },
+  "decision": {
+    "review_min": 40,
+    "flag_min": 75
+  },
+  "feature_window_seconds": 300,
+  "dedup_ttl_seconds": 86400,
+  "watermark_out_of_order_seconds": 10,
+  "watermark_idle_seconds": 30
+}
