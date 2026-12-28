@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/fraudstream/transaction.v1.json",
+  "title": "Normalized payment transaction v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version","transaction_id","account_id","merchant_id","event_time","produced_at","amount_minor","currency","country","channel","device_id"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "transaction_id": {"type": "string", "format": "uuid"},
+    "account_id": {"type": "string", "minLength": 1, "maxLength": 100},
+    "merchant_id": {"type": "string", "minLength": 1, "maxLength": 100},
+    "event_time": {"type": "string", "format": "date-time"},
+    "produced_at": {"type": "string", "format": "date-time"},
+    "amount_minor": {"type": "integer", "minimum": 1, "maximum": 1000000000000},
+    "currency": {"const": "MAD"},
+    "country": {"type": "string", "pattern": "^[A-Z]{2}$"},
+    "channel": {"enum": ["WEB","POS","MOBILE","ATM"]},
+    "device_id": {"type": "string", "minLength": 1, "maxLength": 100}
+  }
+}

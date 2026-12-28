@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FraudStream rejection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "reason_code",
+    "observed_at",
+    "kind"
+  ],
+  "properties": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "topic",
+        "partition",
+        "offset"
+      ],
+      "properties": {
+        "topic": {
+          "type": "string",
+          "minLength": 1
+        },
+        "partition": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "kind": {
+      "enum": [
+        "INVALID",
+        "LATE",
+        "CONFLICT"
+      ]
+    },
+    "watermark": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "payload_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

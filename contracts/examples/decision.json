@@ -1,0 +1,32 @@
+{
+  "decision_id": "1a0d65e7-b959-4631-9aef-50c427548b02:rules-v1:online-v1",
+  "transaction_id": "1a0d65e7-b959-4631-9aef-50c427548b02",
+  "account_id": "acct-018",
+  "rules_version": "rules-v1",
+  "pipeline_version": "online-v1",
+  "event_time": "2026-12-23T09:30:00Z",
+  "produced_at": "2026-12-23T09:30:01Z",
+  "scored_at": "2026-12-23T09:30:01.250Z",
+  "risk_score": 65,
+  "action": "REVIEW",
+  "reasons": [
+    "DEMO_HIGH_AMOUNT",
+    "DEMO_VELOCITY"
+  ],
+  "features": {
+    "count_prior_5m": 4,
+    "sum_prior_5m_minor": 300000,
+    "new_device": false,
+    "country_change": false,
+    "amount_minor": 125000
+  },
+  "source": {
+    "topic": "fraud.transactions.raw.v1",
+    "partition": 1,
+    "offset": 250
+  },
+  "late": false,
+  "channel": "WEB",
+  "canonical_input_hash": "32bfa0723dca212629a94aa3d67bc9529c9bd088ceba473ff6c71d992365f76b",
+  "canonical_decision_hash": "99179f919b349960774ece122ad9447e20ffacc8f33d28295baf934ce35ef5a4"
+}
