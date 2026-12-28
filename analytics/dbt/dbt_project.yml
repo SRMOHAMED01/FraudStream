@@ -1,0 +1,4 @@
+name: fraudstream
+version: "1.0"
+profile: default
+model-paths: ["models"]
