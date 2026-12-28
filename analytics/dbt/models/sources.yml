@@ -1,0 +1,4 @@
+sources:
+  - name: fraud
+    tables:
+      - name: decisions
