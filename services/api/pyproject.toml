@@ -1,0 +1,5 @@
+[project]
+name = "fraud-api"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi", "uvicorn", "psycopg", "pydantic", "pydantic-settings"]

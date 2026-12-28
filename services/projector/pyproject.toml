@@ -1,0 +1,7 @@
+[project]
+name = "fraudprojector"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["confluent-kafka", "psycopg", "jsonschema", "pydantic-settings", "prometheus-client"]
+[project.scripts]
+fraudprojector = "fraudprojector.main:main"
