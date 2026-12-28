@@ -1,0 +1,33 @@
+# Local development; production RF/ISR and retention need capacity planning.
+topics:
+  - name: fraud.transactions.raw.v1
+    key: account_id
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
+  - name: fraud.transactions.scored.v1
+    key: transaction_id
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
+  - name: fraud.transactions.invalid.v1
+    key: source_position
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
+  - name: fraud.transactions.late.v1
+    key: transaction_id
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
+  - name: fraud.labels.v1
+    key: transaction_id
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
+  - name: fraud.cases.events.v1
+    key: case_id
+    optional: true
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 604800000
