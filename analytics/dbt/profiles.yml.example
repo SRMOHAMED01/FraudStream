@@ -1,0 +1,6 @@
+name: default
+user: fraud
+password: fraud
+host: localhost
+port: 5432
+dbname: fraudstream
