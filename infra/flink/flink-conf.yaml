@@ -1,0 +1,10 @@
+jobmanager.rpc.address: jobmanager
+taskmanager.numberOfTaskSlots: 2
+parallelism.default: 1
+state.backend: filesystem
+state.checkpoints.dir: file:///tmp/flink-checkpoints
+execution.checkpointing.interval: 10s
+restart-strategy: fixed-delay
+restart-strategy.fixed-delay.attempts: 3
+restart-strategy.fixed-delay.delay: 10s
+metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
