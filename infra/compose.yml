@@ -1,51 +1,127 @@
+x-flink: &flink
+  image: fraudstream-flink:local
+  build:
+    context: ..
+    dockerfile: infra/flink/Dockerfile
+  environment:
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      taskmanager.numberOfTaskSlots: 2
+  volumes:
+    - checkpoints:/opt/flink/checkpoints
+
 services:
   kafka:
     image: apache/kafka:3.7.0
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    ports: ["9092:9092"]
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:29092:29092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD","/opt/kafka/bin/kafka-broker-api-versions.sh","--bootstrap-server","localhost:9092"]
-      interval: 10s
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "kafka:9092"]
+      interval: 5s
       timeout: 10s
-      retries: 10
+      retries: 20
+
   kafka-init:
     image: python:3.11-slim
-    depends_on: { kafka: { condition: service_healthy } }
+    depends_on:
+      kafka:
+        condition: service_healthy
     volumes:
-      - ./config:/app/config
-      - ./infra/kafka/init_topics.py:/app/init_topics.py
-      - ./infra/kafka/requirements.txt:/app/requirements.txt
+      - ../config:/app/config:ro
+      - ./kafka/init_topics.py:/app/init_topics.py:ro
+      - ./kafka/requirements.txt:/app/requirements.txt:ro
     working_dir: /app
-    command: ["sh","-c","pip install --disable-pip-version-check -r requirements.txt >/dev/null && python init_topics.py"]
+    command: ["sh", "-ec", "pip install --disable-pip-version-check -r requirements.txt && python init_topics.py"]
+
   postgres:
     image: postgres:16
     environment:
       POSTGRES_USER: fraud
       POSTGRES_PASSWORD: fraud
       POSTGRES_DB: fraudstream
-    ports: ["5432:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U fraud -d fraudstream"]
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -w -h localhost -U fraud -d fraudstream -Atqc 'SELECT 1 FROM decisions LIMIT 1'"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+
   jobmanager:
-    image: flink:1.18.1
-    command: jobmanager
-    ports: ["8081:8081"]
-    volumes: ["./infra/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml"]
+    <<: *flink
+    command: ["standalone-job", "--job-classname", "com.fraudstream.FraudStreamingJob", "--checkpoint-uri", "file:///opt/flink/checkpoints"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8081:8081"
+
   taskmanager:
-    image: flink:1.18.1
+    <<: *flink
     command: taskmanager
-    depends_on: [jobmanager]
-    volumes: ["./infra/flink/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml"]
+    depends_on:
+      - jobmanager
+
+  projector:
+    build: ../services/projector
+    environment:
+      PROJECTOR_BROKERS: kafka:9092
+      PROJECTOR_DSN: postgresql://fraud:fraud@postgres:5432/fraudstream
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+
+  api:
+    build: ../services/api
+    environment:
+      API_DSN: postgresql://fraud:fraud@postgres:5432/fraudstream
+      API_DEMO_TOKEN: ${API_DEMO_TOKEN:-fraudstream-local-demo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  ui:
+    build: ../services/ui
+    environment:
+      FRAUDSTREAM_API_URL: http://api:8000
+      API_DEMO_TOKEN: ${API_DEMO_TOKEN:-fraudstream-local-demo}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:8501:8501"
+
+  generator:
+    profiles: ["seed"]
+    build: ../services/generator
+    environment:
+      GEN_BROKERS: kafka:9092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
 volumes:
+  kafka-data:
   pgdata:
+  checkpoints:

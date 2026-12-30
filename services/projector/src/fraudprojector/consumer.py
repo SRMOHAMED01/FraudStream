@@ -33,18 +33,12 @@ class ProjectionConsumer:
                     "partition": message.partition(),
                     "offset": message.offset(),
                 }
-                result = self.repository.apply(decision, position)
-                if result.status == "CONFLICT":
-                    # Conflict is durable but Kafka can advance after explicit conflict recording.
-                    pass
-                self.consumer.store_offsets(message=message)
-                self.consumer.commit(message=message, asynchronous=False)
+                self.repository.apply(decision, position)
+                committed = self.consumer.commit(message=message, asynchronous=False)
+                for partition in committed:
+                    if partition.error is not None:
+                        raise RuntimeError(partition.error)
         except KeyboardInterrupt:
             pass
         finally:
             self.consumer.close()
-
-
-def run(consumer, repository):
-    for msg in consumer:
-        repository.apply(msg, None)

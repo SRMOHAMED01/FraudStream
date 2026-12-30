@@ -1,6 +1,0 @@
-groups:
-  - name: fraudstream
-    rules:
-      - alert: HighLag
-        expr: kafka_lag > 1000
-        for: 5m

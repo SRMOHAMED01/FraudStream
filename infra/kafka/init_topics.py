@@ -51,7 +51,7 @@ def main():
 
     if to_create:
         created = admin.create_topics(to_create, validate_only=False)
-        failures = [topic for topic, result in created.topic_errors.items() if result[0] != 0]
+        failures = [(topic, code) for topic, code, *_ in created.topic_errors if code not in (0, 36)]
         if failures:
             raise SystemExit(f"Failed to create topics: {failures}")
 

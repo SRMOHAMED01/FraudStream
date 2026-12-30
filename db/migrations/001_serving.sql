@@ -1,4 +1,4 @@
--- PostgreSQL starter DDL. Integrate through a migration tool, then test.
+-- PostgreSQL serving schema. Compose applies migrations on database initialization.
 BEGIN;
 CREATE TABLE transaction_identity (
   transaction_id uuid PRIMARY KEY,

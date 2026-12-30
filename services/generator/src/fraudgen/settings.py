@@ -8,7 +8,7 @@ class GeneratorSettings(BaseSettings):
     seed: int = 42
     rate: float = Field(default=10.0, gt=0)
     count: int = Field(default=100, ge=0)
-    brokers: str = "localhost:9092"
+    brokers: str = "localhost:29092"
     raw_topic: str = "fraud.transactions.raw.v1"
     labels_topic: str = "fraud.labels.v1"
     start_time: str = "2026-01-01T00:00:00Z"

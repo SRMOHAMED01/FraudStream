@@ -1,33 +1,56 @@
-from fastapi import APIRouter, HTTPException, Query
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-router = APIRouter(prefix="/v1")
+from .repository import CaseConflict, MissingCase
+from .security import current_principal
+
+router = APIRouter(prefix="/v1", dependencies=[Depends(current_principal)])
+Action = Literal["ALLOW", "REVIEW", "FLAG"]
+CaseStatus = Literal["OPEN", "IN_REVIEW", "RESOLVED", "DISMISSED"]
 
 
 class CaseUpdate(BaseModel):
-    status: str = Field(pattern="^(OPEN|IN_REVIEW|RESOLVED|DISMISSED)$")
+    status: CaseStatus
     expected_version: int = Field(ge=0)
     reason: str | None = Field(default=None, max_length=500)
 
 
 @router.get("/decisions")
 def list_decisions(
-    action: str | None = Query(default=None, pattern="^(ALLOW|REVIEW|FLAG)?$"),
-    cursor: str | None = None,
+    request: Request, action: Action | None = None, cursor: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
 ):
-    return {"items": [], "next_cursor": None, "filters": {"action": action, "cursor": cursor}}
+    items, next_cursor = request.app.state.repository.list_decisions(action, cursor, limit)
+    return {"items": items, "next_cursor": next_cursor}
 
 
 @router.get("/decisions/{decision_id}")
-def get_decision(decision_id: str):
-    raise HTTPException(status_code=404, detail="Decision not found")
+def get_decision(request: Request, decision_id: str):
+    result = request.app.state.repository.get_decision(decision_id)
+    if result is None:
+        raise HTTPException(404, "Decision not found")
+    return result
 
 
 @router.get("/cases")
-def list_cases(status: str | None = Query(default=None, pattern="^(OPEN|IN_REVIEW|RESOLVED|DISMISSED)?$")):
-    return {"items": [], "next_cursor": None, "status": status}
+def list_cases(
+    request: Request, status: CaseStatus | None = None, cursor: UUID | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    items, next_cursor = request.app.state.repository.list_cases(status, cursor, limit)
+    return {"items": items, "next_cursor": next_cursor}
 
 
 @router.patch("/cases/{case_id}")
-def update_case(case_id: str, update: CaseUpdate):
-    return {"case_id": case_id, "status": update.status, "row_version": update.expected_version + 1}
+def update_case(request: Request, case_id: UUID, update: CaseUpdate, actor: str = Depends(current_principal)):
+    try:
+        return request.app.state.repository.transition_case(
+            case_id, update.status, update.expected_version, actor, update.reason,
+        )
+    except MissingCase as error:
+        raise HTTPException(404, "Case not found") from error
+    except CaseConflict as error:
+        raise HTTPException(409, str(error)) from error

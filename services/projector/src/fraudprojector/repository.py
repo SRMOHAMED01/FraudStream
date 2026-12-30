@@ -28,24 +28,22 @@ class Repository:
         with psycopg.connect(self.dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT account_id, canonical_input_hash FROM transaction_identity WHERE transaction_id = %s",
+                    """INSERT INTO transaction_identity (transaction_id, account_id, canonical_input_hash)
+                       VALUES (%s,%s,%s) ON CONFLICT (transaction_id) DO NOTHING""",
+                    (transaction_id, account_id, input_hash),
+                )
+                cursor.execute(
+                    "SELECT account_id, canonical_input_hash FROM transaction_identity WHERE transaction_id = %s FOR UPDATE",
                     (transaction_id,),
                 )
-                identity = cursor.fetchone()
-                if identity:
-                    existing_account, existing_hash = identity
-                    if existing_account != account_id or existing_hash != input_hash:
-                        cursor.execute(
-                            "INSERT INTO projection_conflicts (decision_id, transaction_id, reason_code, incoming_hash, existing_hash, source_topic, source_partition, source_offset) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                            (decision_id, transaction_id, "IDENTITY_OR_INPUT_HASH_MISMATCH", input_hash, existing_hash,
-                             position["topic"], position["partition"], position["offset"]),
-                        )
-                        return ProjectionResult("CONFLICT", "IDENTITY_OR_INPUT_HASH_MISMATCH")
-                else:
+                existing_account, existing_hash = cursor.fetchone()
+                if existing_account != account_id or existing_hash != input_hash:
                     cursor.execute(
-                        "INSERT INTO transaction_identity (transaction_id, account_id, canonical_input_hash) VALUES (%s,%s,%s)",
-                        (transaction_id, account_id, input_hash),
+                        "INSERT INTO projection_conflicts (decision_id, transaction_id, reason_code, incoming_hash, existing_hash, source_topic, source_partition, source_offset) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                        (decision_id, transaction_id, "IDENTITY_OR_INPUT_HASH_MISMATCH", input_hash, existing_hash,
+                         position["topic"], position["partition"], position["offset"]),
                     )
+                    return ProjectionResult("CONFLICT", "IDENTITY_OR_INPUT_HASH_MISMATCH")
 
                 cursor.execute(
                     "SELECT canonical_hash FROM decisions WHERE decision_id = %s",

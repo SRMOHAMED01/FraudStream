@@ -15,12 +15,21 @@ public final class RuleSet {
     private final Map<String, Integer> weights;
     private final int reviewMin;
     private final int flagMin;
+    private final long windowSeconds;
+    private final long dedupSeconds;
+    private final long outOfOrderSeconds;
+    private final long idleSeconds;
 
-    private RuleSet(String version, Map<String, Integer> weights, int reviewMin, int flagMin) {
+    private RuleSet(String version, Map<String, Integer> weights, int reviewMin, int flagMin,
+                    long windowSeconds, long dedupSeconds, long outOfOrderSeconds, long idleSeconds) {
         this.version = version;
         this.weights = Map.copyOf(weights);
         this.reviewMin = reviewMin;
         this.flagMin = flagMin;
+        this.windowSeconds = windowSeconds;
+        this.dedupSeconds = dedupSeconds;
+        this.outOfOrderSeconds = outOfOrderSeconds;
+        this.idleSeconds = idleSeconds;
     }
 
     public static RuleSet load(String path) throws IOException {
@@ -30,12 +39,21 @@ public final class RuleSet {
         }
         Map<String, Integer> weights = new LinkedHashMap<>();
         root.path("weights").fields().forEachRemaining(e -> weights.put(e.getKey(), e.getValue().asInt()));
-        return new RuleSet(
-            root.path("version").asText(),
-            weights,
-            root.path("decision").path("review_min").asInt(),
-            root.path("decision").path("flag_min").asInt()
-        );
+        String version = root.path("version").asText();
+        int review = root.path("decision").path("review_min").asInt(-1);
+        int flag = root.path("decision").path("flag_min").asInt(-1);
+        long window = root.path("feature_window_seconds").asLong();
+        long dedup = root.path("dedup_ttl_seconds").asLong();
+        long outOfOrder = root.path("watermark_out_of_order_seconds").asLong(-1);
+        long idle = root.path("watermark_idle_seconds").asLong();
+        if (version.isBlank() || review < 1 || review >= flag || flag > 100
+            || window != 300 || dedup < window || outOfOrder < 0 || idle < 1
+            || !weights.keySet().containsAll(List.of("DEMO_HIGH_AMOUNT", "DEMO_VELOCITY",
+                "DEMO_COUNTRY_CHANGE", "DEMO_NEW_DEVICE"))
+            || weights.values().stream().anyMatch(weight -> weight < 0 || weight > 100)) {
+            throw new IOException("Invalid scoring policy");
+        }
+        return new RuleSet(version, weights, review, flag, window, dedup, outOfOrder, idle);
     }
 
     public Evaluation evaluate(Iterable<String> signals) {
@@ -55,6 +73,10 @@ public final class RuleSet {
     }
 
     public String version() { return version; }
+    public long windowSeconds() { return windowSeconds; }
+    public long dedupSeconds() { return dedupSeconds; }
+    public long outOfOrderSeconds() { return outOfOrderSeconds; }
+    public long idleSeconds() { return idleSeconds; }
 
     public record Evaluation(int riskScore, String action, List<String> reasons) {}
 }
