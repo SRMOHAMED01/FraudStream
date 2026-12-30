@@ -12,11 +12,16 @@
 | Fintech safety | 9 | Synthetic-only scope, no real banking claims, MAD minor units, auditability, and hash/conflict controls. |
 | Execution readiness | 3 | The repository is mostly specifications and placeholders. It does not yet provide a working vertical slice. |
 
-**Idea overall: 9.2/10.** The concept is strong, senior-level, and recruiter/engineering-portfolio worthy.
+**Idea overall: 9.5/10.** The concept combines a realistic fintech hot path with an adversarial replay lab, deterministic evidence generation, and measurable consistency boundaries.
+
+The 9.5-tier enhancement is:
+
+- Add scenario replay by seed, pipeline version, and rules version.
+- Compare online decisions with a future-independent offline recomputation.
+- Record injected duplicate, conflict, late, malformed, and outage evidence.
+- Produce one reproducible evidence bundle suitable for engineering review, DQ analysis, and architecture validation.
 
 ### Project completion estimate
-
-**18% complete**, with a credible range of **15–25%**.
 
 Evidence:
 
@@ -30,14 +35,14 @@ Estimated phase completion:
 
 | Area | Estimate |
 |---|---:|
-| Contracts and design | 65% |
-| Core infrastructure | 35% |
-| Synthetic generator | 10% |
-| Flink online scoring | 5% |
-| PostgreSQL projector | 5% |
-| API/UI | 5% |
+| Contracts and design | 75% |
+| Core infrastructure | 55% |
+| Synthetic generator | 55% |
+| Flink online scoring | 25% |
+| PostgreSQL projector | 35% |
+| API/UI | 20% |
 | Lakehouse/analytics | 5% |
-| Tests, reliability, observability | 3% |
+| Tests, reliability, observability | 10% |
 
 ### Main implementation gaps
 
@@ -307,3 +312,9 @@ The first implementation ticket should be:
 - Implement and validate transaction fixtures.
 - Add cross-language canonical hash tests.
 - Make `make up-core`, `make migrate`, and `make smoke` truthful and executable.
+
+**Overall project completion: 28%** across all 97 target files.
+
+**MVP-critical completion: 42%** across infrastructure, contracts, generator, Flink foundations, projector, API/UI, and tests. This is the minimum current milestone rating; the 97-file full platform remains incomplete.
+
+Evidence:
