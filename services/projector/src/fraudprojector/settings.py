@@ -1,7 +1,12 @@
-from pydantic_settings import BaseSettings
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
 class ProjectorSettings(BaseSettings):
-    group_id: str = "fraud-projector"
-    topic: str = "transactions.scored.v1"
+    model_config = SettingsConfigDict(env_prefix="PROJECTOR_", extra="ignore")
+
+    brokers: str = "localhost:9092"
+    group_id: str = "fraudstream-projector-v1"
+    topic: str = "fraud.transactions.scored.v1"
     dsn: str = "postgresql://fraud:fraud@localhost:5432/fraudstream"
-    class Config:
-        env_prefix = "PROJ_"
+    poll_timeout_ms: int = Field(default=1000, gt=0)
