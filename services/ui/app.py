@@ -17,7 +17,7 @@ st.set_page_config(page_title="FraudStream", layout="wide")
 st.title("FraudStream Analyst Console")
 
 try:
-    decisions, cases = st.tabs(["Decisions", "Cases"])
+    decisions, cases, reports = st.tabs(["Decisions", "Cases", "Evaluation"])
     with decisions:
         action = st.selectbox("Decision action", ["ALL", "ALLOW", "REVIEW", "FLAG"])
         filters = {} if action == "ALL" else {"action": action}
@@ -45,6 +45,23 @@ try:
                     st.rerun()
         else:
             st.info("No cases match this status.")
+    with reports:
+        evaluation = call("GET", "reports/evaluation")
+        reconciliation = call("GET", "reports/reconciliation")
+        st.caption(f"Label availability evaluated at {evaluation['as_of']}")
+        raw, labeled, pending = st.columns(3)
+        raw.metric("Archived payments", reconciliation["raw_records"])
+        labeled.metric("Decisions with labels", evaluation["coverage"]["labeled_decisions"])
+        pending.metric("Unresolved payments", reconciliation["outcomes"].get("unresolved", 0))
+        if evaluation["results"]:
+            st.dataframe(evaluation["results"], hide_index=True)
+        else:
+            st.info("Evaluation appears when decisions have available synthetic labels.")
+        if reconciliation["outcomes"]:
+            st.dataframe(
+                [{"outcome": outcome, "payments": count} for outcome, count in sorted(reconciliation["outcomes"].items())],
+                hide_index=True,
+            )
 except requests.HTTPError as error:
     st.error(error.response.json().get("detail", "The API could not complete this request."))
 except requests.RequestException:

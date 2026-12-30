@@ -1,6 +1,8 @@
 import json
 import os
+import subprocess
 import time
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -22,40 +24,44 @@ def eventually(check, seconds=90):
 def test_transactions_replay_and_rejections():
     import httpx
     import psycopg
-    from confluent_kafka import Consumer, Producer
+    from kafka import KafkaConsumer, KafkaProducer
 
-    broker = os.getenv("FRAUDSTREAM_TEST_BROKERS", "localhost:29092")
+    broker = os.getenv("FRAUDSTREAM_TEST_BROKERS", "127.0.0.1:29092")
     api = os.getenv("FRAUDSTREAM_TEST_API", "http://localhost:8000")
     dsn = os.getenv("FRAUDSTREAM_TEST_DSN", "postgresql://fraud:fraud@localhost:5432/fraudstream")
     headers = {"Authorization": f"Bearer {os.getenv('API_DEMO_TOKEN', 'fraudstream-local-demo')}"}
     run = uuid4()
     account = f"e2e-{run}"
     start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    records = [record["transaction"] for record in generate(run.int, 100, start)]
+    generated = list(generate(run.int, 100, start))
+    records = [record["transaction"] for record in generated]
     for tx in records:
         tx["account_id"] = account
         tx["amount_minor"] = 90_000
 
     raw = "fraud.transactions.raw.v1"
-    producer = Producer({"bootstrap.servers": broker, "enable.idempotence": True, "message.timeout.ms": 30_000})
-    consumer = Consumer({
-        "bootstrap.servers": broker, "group.id": f"e2e-{run}", "auto.offset.reset": "earliest",
-        "enable.auto.commit": False,
-    })
-    consumer.subscribe(["fraud.transactions.invalid.v1", "fraud.transactions.late.v1"])
+    producer = KafkaProducer(
+        bootstrap_servers=broker, acks="all", request_timeout_ms=30_000, api_version_auto_timeout_ms=10_000,
+    )
+    consumer = KafkaConsumer(
+        "fraud.transactions.invalid.v1", "fraud.transactions.late.v1",
+        bootstrap_servers=broker, group_id=f"e2e-{run}", auto_offset_reset="earliest",
+        enable_auto_commit=False, api_version_auto_timeout_ms=10_000,
+    )
     positions = {}
+    deliveries = []
 
     def send(value, tag=None):
-        def delivery(error, message):
-            assert error is None, error
-            if tag:
-                positions[tag] = (message.partition(), message.offset())
-
         payload = value if isinstance(value, bytes) else json.dumps(value).encode()
-        producer.produce(raw, key=account.encode(), value=payload, on_delivery=delivery)
+        deliveries.append((tag, producer.send(raw, key=account.encode(), value=payload)))
 
     def flush():
-        assert producer.flush(35) == 0
+        producer.flush(35)
+        for tag, future in deliveries:
+            record = future.get(timeout=5)
+            if tag:
+                positions[tag] = (record.partition, record.offset)
+        deliveries.clear()
 
     def count():
         with psycopg.connect(dsn) as connection:
@@ -73,25 +79,39 @@ def test_transactions_replay_and_rejections():
     seen = set()
 
     def observed_rejections():
-        message = consumer.poll(0.5)
-        if message is not None and message.error() is None:
-            event = json.loads(message.value())
-            source = event["source"]
-            position = (source["partition"], source["offset"])
-            for tag, target in positions.items():
-                if position == target and source["topic"] == raw:
-                    assert event["kind"] == tag
-                    seen.add(tag)
+        for partition in consumer.poll(timeout_ms=500).values():
+            for message in partition:
+                event = json.loads(message.value)
+                source = event["source"]
+                position = (source["partition"], source["offset"])
+                for tag, target in positions.items():
+                    if position == target and source["topic"] == raw:
+                        assert event["kind"] == tag
+                        seen.add(tag)
         return seen == set(positions)
+
+    def archived_rejections():
+        with psycopg.connect(dsn) as connection:
+            return all(
+                connection.execute("""
+                    SELECT outcome FROM raw_payment_reconciliation
+                    WHERE partition_id = %s AND message_offset = %s
+                """, position).fetchone() == (tag.lower(),)
+                for tag, position in positions.items()
+            )
 
     try:
         eventually(ready)
         for tx in records:
             send(tx)
+        for item in generated:
+            label = item["label"]
+            deliveries.append((None, producer.send(
+                "fraud.labels.v1", key=label["transaction_id"].encode(), value=json.dumps(label).encode(),
+            )))
         flush()
         eventually(lambda: count() == len(records))
-        # The first batch has advanced this account's event-time watermark.
-        time.sleep(1)
+        verify_watermark(records[0]["event_time"])
         for tx in records:
             send(tx)
         send(b'{"bad":', "INVALID")
@@ -99,11 +119,87 @@ def test_transactions_replay_and_rejections():
         send({**records[0], "amount_minor": 90_001}, "CONFLICT")
         flush()
         eventually(observed_rejections)
+        eventually(archived_rejections)
         assert count() == 100
         decision_id = f"{records[-1]['transaction_id']}:rules-v1:online-v1"
         decision = httpx.get(f"{api}/v1/decisions/{decision_id}", headers=headers, timeout=5)
         assert decision.status_code == 200
         assert decision.json()["account_id"] == account
         assert decision.json()["features"]["count_prior_5m"] == 99
+        report = httpx.get(f"{api}/v1/reports/reconciliation", headers=headers, timeout=5)
+        assert report.status_code == 200
+        assert report.json()["raw_records"] >= 203
+
+        if os.getenv("FRAUDSTREAM_TEST_RESTART") == "1":
+            verify_checkpoint_recovery(send, flush, count, records, api, headers)
     finally:
         consumer.close()
+        producer.close()
+
+
+def active_flink_job():
+    import httpx
+
+    flink = os.getenv("FRAUDSTREAM_TEST_FLINK", "http://localhost:8081")
+    jobs = httpx.get(f"{flink}/jobs/overview", timeout=5)
+    jobs.raise_for_status()
+    job = next(job for job in jobs.json()["jobs"] if job["state"] == "RUNNING")
+    return f"{flink}/jobs/{job['jid']}"
+
+
+def verify_watermark(first_event_time):
+    import httpx
+
+    endpoint = active_flink_job()
+    details = httpx.get(endpoint, timeout=5)
+    details.raise_for_status()
+    scorer = next(vertex for vertex in details.json()["vertices"] if "Score by account" in vertex["name"])
+    target = int(datetime.fromisoformat(first_event_time).timestamp() * 1000)
+
+    def reached_first_event():
+        response = httpx.get(f"{endpoint}/vertices/{scorer['id']}/subtasks/0/metrics",
+                             params={"get": "currentInputWatermark"}, timeout=5)
+        return response.is_success and any(int(metric["value"]) >= target for metric in response.json())
+
+    eventually(reached_first_event)
+
+
+def verify_checkpoint_recovery(send, flush, count, records, api, headers):
+    import httpx
+
+    endpoint = active_flink_job()
+
+    def checkpoints():
+        try:
+            response = httpx.get(f"{endpoint}/checkpoints", timeout=5)
+            return response.json() if response.is_success else {}
+        except httpx.TransportError:
+            return {}
+
+    before = checkpoints().get("counts", {}).get("completed", 0)
+    eventually(lambda: checkpoints().get("counts", {}).get("completed", 0) > before)
+    last_restore = checkpoints().get("latest", {}).get("restored")
+    subprocess.run(["docker", "compose", "-f", "infra/compose.yml", "restart", "taskmanager"],
+                   check=True, timeout=60)
+
+    def restored():
+        result = checkpoints().get("latest", {}).get("restored")
+        return result is not None and result != last_restore
+
+    eventually(restored, seconds=120)
+
+    previous = records[-1]
+    event_time = datetime.fromisoformat(previous["event_time"]) + timedelta(seconds=1)
+    following = {
+        **previous,
+        "transaction_id": str(uuid4()),
+        "event_time": event_time.isoformat(),
+        "produced_at": (event_time + timedelta(milliseconds=500)).isoformat(),
+    }
+    send(following)
+    flush()
+    eventually(lambda: count() == len(records) + 1)
+    decision_id = f"{following['transaction_id']}:rules-v1:online-v1"
+    decision = httpx.get(f"{api}/v1/decisions/{decision_id}", headers=headers, timeout=5)
+    assert decision.status_code == 200
+    assert decision.json()["features"]["count_prior_5m"] == len(records)

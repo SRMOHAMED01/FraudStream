@@ -34,6 +34,7 @@ class Repository:
     def ready(self):
         with self.connect() as connection:
             connection.execute("SELECT 1 FROM decisions LIMIT 1")
+            connection.execute("SELECT 1 FROM stream_evidence LIMIT 1")
 
     def list_decisions(self, action, cursor, limit):
         query = f"""

@@ -4,18 +4,27 @@
 
 ```sh
 docker compose -f infra/compose.yml ps -a
-docker compose -f infra/compose.yml logs --tail=100 kafka-init jobmanager taskmanager projector api
+docker compose -f infra/compose.yml logs --tail=100 kafka-init evidence-schema jobmanager taskmanager projector evidence api
 ```
 
-The topic initializer should exit successfully. Flink should show an active job and completed checkpoints. The API readiness endpoint at `http://localhost:8000/health/ready` checks access to the serving schema. Kafka listens on port 29092 for clients on the host.
+The topic initializer and evidence migration should exit successfully. The [Flink dashboard](http://localhost:8081) should show an active job and completed checkpoints. The API readiness endpoint at `http://localhost:8000/health/ready` checks the serving and evidence tables. Kafka listens on port 29092 for host clients.
 
-## PostgreSQL initialization
+## Check evidence and evaluation
 
-Postgres applies the files in `db/migrations/` when its volume is first initialized. If you are upgrading from an earlier FraudStream checkout, check which migrations your existing local volume contains before applying any missing migrations. The Compose database is intended for synthetic demo data.
+The **Evaluation** tab compares persisted scores with separately generated labels. The evaluation API accepts an `as_of` timestamp with a UTC offset and includes decisions and labels available by that cutoff. Missing or conflicting labels are counted separately.
+
+Reconciliation is asynchronous. Recheck an unresolved input after both the projector and evidence consumer have caught up. Kafka topic, partition and offset identify the original payment in archival records. The archive retains malformed payload bytes for synthetic debugging. Its offsets are scoped to one broker lifetime. Use separate volumes for tests that replace the broker.
+
+PostgreSQL applies the SQL migrations on initial volume creation. The evidence migration also runs when Compose starts so an existing serving volume can be upgraded. Use `docker compose -f infra/compose.yml down` to stop the demo and preserve its volumes.
+
+## Test checkpoint recovery
+
+With a dedicated local stack running, set `FRAUDSTREAM_TEST_RESTART=1` and run `python -m pytest -q tests/e2e --run-live`. This waits for a completed checkpoint, restarts the TaskManager, and confirms the next payment still sees the previous account activity. Expect a brief processing interruption when this test restarts the worker.
+
+The evidence and serving consumers commit Kafka offsets after PostgreSQL commits. If either service loses its connection between those commits, Kafka can redeliver the record. The database keys keep the archive and serving tables idempotent.
 
 ## Investigate unusual results
 
-- Missing decisions can originate at validation, the event-time watermark, or the projector. Use Kafka source topic, partition and offset from the rejection message to trace the original event.
-- Check `projection_conflicts` for hash mismatches detected at the database boundary. A repeat delivery with identical decision content keeps the existing decision and case.
-- If the database is unavailable, inspect projector logs and wait for PostgreSQL readiness. The projector commits the Kafka offset after PostgreSQL succeeds, allowing redelivery on failure.
-- A stale case update returns HTTP 409. Reload the case to get its current status and version.
+- Inspect the invalid and late topics for rejected inputs, and check `projection_conflicts` for a mismatch detected in PostgreSQL.
+- Review service logs if unresolved inputs or unprojected decisions persist.
+- If a case update returns HTTP 409, reload the case to obtain its current status and version.

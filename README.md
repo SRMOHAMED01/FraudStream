@@ -1,52 +1,47 @@
 # FraudStream
 
-FraudStream is a real-time fraud detection and analyst review demo for synthetic card payments in Moroccan dirhams. It simulates payment events, scores them with explainable rules, stores the decisions and their audit trail, and surfaces flagged transactions in an analyst console.
+FraudStream simulates how a payment risk team detects and investigates suspicious card transactions in real time. It generates synthetic payments in Moroccan dirhams (MAD), explains each risk decision, and opens a case when a payment warrants review. It also measures how well the rules performed once the synthetic outcomes become available.
 
-## Run the demo
+## What happens to a payment
 
-From the project root, with Docker and Docker Compose installed:
+Suppose a card makes several purchases in quick succession and then appears in a new country on an unfamiliar device. FraudStream looks back at the account's previous five event-time minutes. In the demo rules, the recent activity, country change and unfamiliar device add up to **65/100**, so the payment goes to **REVIEW**. The analyst sees the score and the reasons behind it.
+
+| Decision | Score | What happens |
+| --- | --- | --- |
+| **ALLOW** | 0–39 | Record the decision without opening a case. |
+| **REVIEW** | 40–74 | Open a case for analyst review. |
+| **FLAG** | 75–100 | Open a case for a high-risk payment. |
+
+An analyst can inspect a decision, move its case into review, and resolve or dismiss it. The audit trail records each change. If another analyst updates the same case first, the API returns a conflict so the second update cannot overwrite it.
+
+## What you can explore
+
+- **Fraud and legitimate behavior.** The generator includes account takeover, rapid spending, card testing, high-amount fraud, legitimate travel and legitimate large purchases. Each run can be repeated with the same seed and start time.
+- **Duplicate and late payments.** Replaying a payment does not create a second durable decision or case. Malformed events, conflicting records and payments behind the event-time watermark are recorded separately. Decisions reflect the history available when the event is scored.
+- **Rule performance.** The **Evaluation** tab shows precision, recall, and false positives and negatives by scenario and rule version. It uses labels that are available by the chosen cutoff. Review and flag decisions both count as alerts.
+- **Reconciliation.** Follow archived payment records to their score, rejection or replay outcome. The report highlights unresolved inputs and decisions that reached the archive before the serving database. It also reports measured score-to-database latency.
+
+## Try the demo
+
+Run these commands from the project root with Docker Compose.
 
 ```sh
 docker compose -f infra/compose.yml up -d --build
-docker compose -f infra/compose.yml run --rm generator --count 100 --seed 42
+docker compose -f infra/compose.yml run --rm generator --count 35 --seed 42
 ```
 
-- **Analyst console** at [localhost:8501](http://localhost:8501) for decisions and case updates.
-- **API docs** at [localhost:8000/docs](http://localhost:8000/docs). Use the bearer token `fraudstream-local-demo` or set `API_DEMO_TOKEN` in a root `.env` file.
-- **Flink dashboard** at [localhost:8081](http://localhost:8081) for job state and checkpoints.
+Open the [analyst console](http://localhost:8501) to review decisions, update cases, and see evaluation results. The [API docs](http://localhost:8000/docs) use the demo bearer token `fraudstream-local-demo`. Set `API_DEMO_TOKEN` in a root `.env` file to change it.
 
-The same seed and start time replay the same transaction IDs. Use a different seed and a later `--start-time` to generate fresh payments after an existing run. You can also inject duplicate, malformed, and out-of-order events with `--duplicate-rate`, `--malformed-rate`, and `--late-rate`.
+Run the same generator command to replay the original payments. For a fresh sequence, choose a different seed and a later `--start-time`. Use `--scenario-set legacy` to replay a run created with the original generator.
+
+## Verify the behavior
 
 ```sh
-docker compose -f infra/compose.yml down
-```
-
-## How it works
-
-```text
-Synthetic generator  →  Kafka raw payments  →  Flink validation and rules
-                                                ├─→ Kafka invalid and conflicting events
-                                                ├─→ Kafka late events
-                                                └─→ Kafka decisions  →  Projector  →  PostgreSQL
-                                                                                          ↓
-                                                                                  FastAPI  →  Streamlit
-```
-
-- **Scoring.** Flink evaluates synthetic payment amounts, account velocity, device changes and country changes over the preceding five event-time minutes. It emits `ALLOW`, `REVIEW`, or `FLAG` with the signals that fired. Scores are provisional when events arrive out of order.
-- **Replay.** Flink checks account-scoped transaction IDs and input hashes. The PostgreSQL projector checks durable identity and decision hashes, then commits the Kafka offset after the database transaction. Review and flag decisions create one case per decision.
-- **Case review.** Analysts can move an open case into review or dismiss it, then resolve or dismiss an in-review case. Case updates check the version and record the change in the audit table.
-- **Data contracts.** [JSON Schemas](contracts/) define transactions, decisions, rejections and the separate synthetic truth labels. Scoring consumes the transaction topic.
-
-## Test and operate
-
-For local development with Python 3.11+, Java 17 and Maven:
-
-```sh
-python -m pip install pytest httpx ./services/api ./services/generator ./services/projector
+python -m pip install pytest httpx "kafka-python>=2.2.15,<3" ./services/api ./services/generator ./services/projector
 python -m pytest -q
-mvn -B -f flink-jobs/pom.xml test
+mvn -B -f flink-jobs/pom.xml package
 ```
 
-With the Docker stack running, use `python -m pytest -q tests/e2e --run-live` for the transaction replay and rejection test. The [runbook](docs/runbook.md) covers service checks and database initialization.
+With the demo running, `python -m pytest -q tests/e2e --run-live` verifies the Kafka-to-database pipeline, duplicate replay, rejection routing, and evidence capture. CI also restarts the Flink worker after a checkpoint and checks that the next payment sees the restored account history. See the [runbook](docs/runbook.md) for verification details.
 
-FraudStream uses synthetic data, a single local broker, and demo authentication. The next milestones are checkpoint recovery drills, measured throughput and latency, and a lakehouse for historical rule evaluation.
+FraudStream is a local, synthetic-data demo. The historical evidence store uses PostgreSQL. A separate lakehouse, production access controls, and a capacity benchmark remain future work.

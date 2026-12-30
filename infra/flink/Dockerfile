@@ -2,7 +2,7 @@ FROM maven:3.9.11-eclipse-temurin-17 AS build
 WORKDIR /build
 COPY flink-jobs/pom.xml ./pom.xml
 COPY flink-jobs/src ./src
-RUN mvn -B -DskipTests package
+RUN --mount=type=cache,target=/root/.m2 mvn -B -DskipTests package
 
 FROM flink:1.18.1-scala_2.12-java17
 USER root

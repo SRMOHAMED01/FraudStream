@@ -3,10 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 
 from .faults import inject
-from .producer import send_records
-from .scenarios import generate
+from .scenarios import generate, generate_profiles
 from .settings import GeneratorSettings
 
 
@@ -16,6 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int)
     parser.add_argument("--start-time")
     parser.add_argument("--brokers")
+    parser.add_argument("--scenario-set", choices=("profiles", "legacy"))
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--duplicate-rate", type=float)
     parser.add_argument("--malformed-rate", type=float)
@@ -26,17 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(args=None) -> int:
     parser = build_parser()
     parsed = parser.parse_args(args)
-    settings = GeneratorSettings()
-
-    for name in ("count", "seed", "start_time", "brokers", "duplicate_rate", "malformed_rate", "late_rate"):
-        cli_name = name.replace("_", "-")
-        cli_value = getattr(parsed, name if name in vars(parsed) else cli_name.replace("-", "_"), None)
-        if cli_value is not None:
-            setattr(settings, name, cli_value)
-
     try:
-        settings = GeneratorSettings.model_validate(settings.model_dump())
-        records = generate(settings.seed, settings.count, settings.start_time)
+        overrides = {name: value for name, value in vars(parsed).items() if name != "dry_run" and value is not None}
+        settings = GeneratorSettings(**overrides)
+        scenario_generator = generate_profiles if settings.scenario_set == "profiles" else generate
+        records = scenario_generator(settings.seed, settings.count, settings.start_time)
         records = inject(records, settings.seed, settings.duplicate_rate, settings.malformed_rate, settings.late_rate)
 
         if parsed.dry_run:
@@ -47,8 +42,11 @@ def main(args=None) -> int:
                 "malformed": sum(r.get("malformed", False) for r in records),
                 "duplicates": sum(r.get("duplicate_injected", False) for r in records),
                 "late": sum(r.get("late_injected", False) for r in records),
+                "scenarios": dict(Counter(r["scenario"] for r in records if not r.get("malformed"))),
             }, sort_keys=True))
             return 0
+
+        from .producer import send_records
 
         result = send_records(settings.brokers, settings.raw_topic, settings.labels_topic, records)
         print(json.dumps(result, sort_keys=True))

@@ -3,6 +3,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .repository import Repository
+from .reports import router as reports_router
 from .routes import router
 from .settings import Settings
 
@@ -29,6 +30,7 @@ def create_app(settings=None, repository=None):
         return JSONResponse({"detail": "PostgreSQL is unavailable"}, status_code=503)
 
     app.include_router(router)
+    app.include_router(reports_router)
     return app
 
 

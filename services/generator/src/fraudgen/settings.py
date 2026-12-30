@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -6,9 +8,9 @@ class GeneratorSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="GEN_", extra="ignore")
 
     seed: int = 42
-    rate: float = Field(default=10.0, gt=0)
+    scenario_set: Literal["profiles", "legacy"] = "profiles"
     count: int = Field(default=100, ge=0)
-    brokers: str = "localhost:29092"
+    brokers: str = "127.0.0.1:29092"
     raw_topic: str = "fraud.transactions.raw.v1"
     labels_topic: str = "fraud.labels.v1"
     start_time: str = "2026-01-01T00:00:00Z"

@@ -4,7 +4,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 from fraudgen.faults import inject
-from fraudgen.scenarios import generate
+from fraudgen.scenarios import PROFILES, generate, generate_profiles
 
 CONTRACTS = Path("contracts")
 
@@ -22,7 +22,12 @@ def test_examples_and_generated_records_match_contracts():
     records = list(generate(42, 100, start))
     assert records == list(generate(42, 100, start))
     assert len({record["transaction"]["transaction_id"] for record in records}) == 100
-    for record in records:
+    profiled = list(generate_profiles(42, 100, start))
+    assert profiled == list(generate_profiles(42, 100, start))
+    assert {record["scenario"] for record in profiled} == set(PROFILES)
+    assert not any(record["is_fraud"] for record in profiled if record["scenario"].startswith("legitimate"))
+    assert len({record["transaction"]["account_id"] for record in profiled}) == 22
+    for record in records + profiled:
         validators["transaction"].validate(record["transaction"])
         validators["label"].validate(record["label"])
     injected = list(inject(records, 42, 0.1, 0.1, 0.1))

@@ -40,6 +40,8 @@ def test_demo_auth_and_pagination():
     assert api.get("/health/live").status_code == 200
     assert api.get("/health/ready").status_code == 503
     assert api.get("/v1/decisions").status_code == 401
+    assert api.get("/v1/reports/reconciliation").status_code == 401
+    assert api.get("/v1/reports/evaluation?as_of=2026-01-01T00:00:00", headers=AUTH).status_code == 422
     assert api.get("/v1/decisions", headers={"Authorization": "Bearer wrong"}).status_code == 401
     result = api.get("/v1/decisions?action=FLAG&cursor=previous&limit=1", headers=AUTH)
     assert result.json() == {"items": [{"decision_id": "decision"}], "next_cursor": "decision"}
