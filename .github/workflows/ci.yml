@@ -24,6 +24,8 @@ jobs:
         env:
           FRAUDSTREAM_TEST_DSN: postgresql://fraud:fraud@localhost:5432/fraudstream
           FRAUDSTREAM_TEST_RESTART: "1"
+      - run: python -m benchmarks.capacity --count 100
+      - run: docker compose -f infra/compose.yml exec -T ui python - < tests/ui_smoke.py
       - if: failure()
         run: docker compose -f infra/compose.yml logs --tail=120
       - if: always()

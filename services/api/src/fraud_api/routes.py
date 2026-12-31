@@ -22,8 +22,9 @@ class CaseUpdate(BaseModel):
 def list_decisions(
     request: Request, action: Action | None = None, cursor: str | None = None,
     limit: int = Query(default=50, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=100, description="Account or transaction ID prefix"),
 ):
-    items, next_cursor = request.app.state.repository.list_decisions(action, cursor, limit)
+    items, next_cursor = request.app.state.repository.list_decisions(action, cursor, limit, q.strip() if q else None)
     return {"items": items, "next_cursor": next_cursor}
 
 
@@ -39,8 +40,9 @@ def get_decision(request: Request, decision_id: str):
 def list_cases(
     request: Request, status: CaseStatus | None = None, cursor: UUID | None = None,
     limit: int = Query(default=50, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=100, description="Account or case ID prefix"),
 ):
-    items, next_cursor = request.app.state.repository.list_cases(status, cursor, limit)
+    items, next_cursor = request.app.state.repository.list_cases(status, cursor, limit, q.strip() if q else None)
     return {"items": items, "next_cursor": next_cursor}
 
 
@@ -54,3 +56,8 @@ def update_case(request: Request, case_id: UUID, update: CaseUpdate, actor: str 
         raise HTTPException(404, "Case not found") from error
     except CaseConflict as error:
         raise HTTPException(409, str(error)) from error
+
+
+@router.get("/cases/{case_id}/audit")
+def case_audit(request: Request, case_id: UUID):
+    return {"items": request.app.state.repository.case_audit(case_id)}

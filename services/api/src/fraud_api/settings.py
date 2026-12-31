@@ -6,3 +6,5 @@ class Settings(BaseSettings):
 
     dsn: str = "postgresql://fraud:fraud@localhost:5432/fraudstream"
     demo_token: str = "fraudstream-local-demo"
+    history_root: str = "/lake"
+    rules_file: str = "config/rules-v1.json"

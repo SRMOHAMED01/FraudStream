@@ -13,6 +13,7 @@ import org.apache.flink.api.common.eventtime.WatermarkOutput;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.eventtime.WatermarksWithIdleness;
 import org.apache.flink.api.common.restartstrategy.RestartStrategies;
+import org.apache.flink.api.common.time.Time;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.api.java.tuple.Tuple3;
@@ -42,7 +43,7 @@ public final class FraudStreamingJob {
         StreamExecutionEnvironment environment = StreamExecutionEnvironment.getExecutionEnvironment();
         environment.setParallelism(parameters.getInt("parallelism", 1));
         environment.enableCheckpointing(parameters.getLong("checkpoint-interval-ms", 10_000L));
-        environment.setRestartStrategy(RestartStrategies.fixedDelayRestart(5, 2_000L));
+        environment.setRestartStrategy(RestartStrategies.failureRateRestart(12, Time.minutes(5), Time.seconds(5)));
         environment.getCheckpointConfig().setCheckpointStorage(
             parameters.get("checkpoint-uri", "file:///tmp/flink-checkpoints"));
         KafkaSource<Tuple3<Long, Boolean, String>> source = KafkaSource

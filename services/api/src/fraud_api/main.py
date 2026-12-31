@@ -6,6 +6,7 @@ from .repository import Repository
 from .reports import router as reports_router
 from .routes import router
 from .settings import Settings
+from .workspace import router as workspace_router
 
 
 def create_app(settings=None, repository=None):
@@ -31,6 +32,7 @@ def create_app(settings=None, repository=None):
 
     app.include_router(router)
     app.include_router(reports_router)
+    app.include_router(workspace_router)
     return app
 
 

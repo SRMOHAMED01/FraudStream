@@ -1,4 +1,6 @@
+import json
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -119,3 +121,25 @@ def evaluation(request: Request, as_of: datetime | None = None):
     if as_of is not None and as_of.utcoffset() is None:
         raise HTTPException(422, "as_of must include a UTC offset")
     return Reports(request.app.state.repository).evaluation(as_of)
+
+
+@router.get("/overview")
+def overview(request: Request):
+    with request.app.state.repository.connect() as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        actions = dict.fromkeys(("ALLOW", "REVIEW", "FLAG"), 0)
+        cases = dict.fromkeys(("OPEN", "IN_REVIEW", "RESOLVED", "DISMISSED"), 0)
+        for row in connection.execute("SELECT action, count(*) AS total FROM decisions GROUP BY action"):
+            actions[row["action"]] = row["total"]
+        for row in connection.execute("SELECT status, count(*) AS total FROM cases GROUP BY status"):
+            cases[row["status"]] = row["total"]
+    return {"actions": actions, "cases": cases}
+
+
+@router.get("/history")
+def history(request: Request):
+    root = Path(request.app.state.settings.history_root)
+    try:
+        return json.loads((root / "latest.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"published_at": None, "evidence_records": 0, "decisions": 0, "hourly": []}

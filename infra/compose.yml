@@ -51,7 +51,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: fraud
-      POSTGRES_PASSWORD: fraud
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-fraud}
       POSTGRES_DB: fraudstream
     ports:
       - "127.0.0.1:${FRAUDSTREAM_POSTGRES_PORT:-5432}:5432"
@@ -70,6 +70,7 @@ services:
     depends_on:
       kafka-init:
         condition: service_completed_successfully
+    restart: on-failure
     ports:
       - "127.0.0.1:8081:8081"
 
@@ -78,24 +79,30 @@ services:
     command: taskmanager
     depends_on:
       - jobmanager
+    restart: on-failure
 
   projector:
     build: ../services/projector
     environment:
       PROJECTOR_BROKERS: kafka:9092
-      PROJECTOR_DSN: postgresql://fraud:fraud@postgres:5432/fraudstream
+      PROJECTOR_DSN: postgresql://fraud_projector@postgres:5432/fraudstream
+      PGPASSWORD: ${PROJECTOR_DB_PASSWORD:-local-projector}
     depends_on:
       kafka-init:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      evidence-schema:
+        condition: service_completed_successfully
     restart: on-failure
 
   api:
     build: ../services/api
     environment:
-      API_DSN: postgresql://fraud:fraud@postgres:5432/fraudstream
+      API_DSN: postgresql://fraud_api@postgres:5432/fraudstream
+      PGPASSWORD: ${API_DB_PASSWORD:-local-api}
       API_DEMO_TOKEN: ${API_DEMO_TOKEN:-fraudstream-local-demo}
+      API_RULES_FILE: /etc/fraudstream/rules-v1.json
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,6 +110,14 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - lake:/lake:ro
+      - ../config/rules-v1.json:/etc/fraudstream/rules-v1.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   evidence-schema:
     image: postgres:16
@@ -110,17 +125,24 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PGPASSWORD: fraud
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:-fraud}
+      PROJECTOR_DB_PASSWORD: ${PROJECTOR_DB_PASSWORD:-local-projector}
+      EVIDENCE_DB_PASSWORD: ${EVIDENCE_DB_PASSWORD:-local-evidence}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-local-api}
+      HISTORY_DB_PASSWORD: ${HISTORY_DB_PASSWORD:-local-history}
     volumes:
       - ../db/migrations/003_evidence.sql:/migration.sql:ro
-    command: ["psql", "-h", "postgres", "-U", "fraud", "-d", "fraudstream", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql"]
+      - ../db/migrations/004_analyst_profiles.sql:/analyst-profiles.sql:ro
+      - ./postgres/roles.sql:/roles.sql:ro
+    command: ["psql", "-h", "postgres", "-U", "fraud", "-d", "fraudstream", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql", "-f", "/analyst-profiles.sql", "-f", "/roles.sql"]
 
   evidence:
     build: ../services/projector
     command: ["python", "-m", "fraudprojector.evidence"]
     environment:
       PROJECTOR_BROKERS: kafka:9092
-      PROJECTOR_DSN: postgresql://fraud:fraud@postgres:5432/fraudstream
+      PROJECTOR_DSN: postgresql://fraud_evidence@postgres:5432/fraudstream
+      PGPASSWORD: ${EVIDENCE_DB_PASSWORD:-local-evidence}
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -128,13 +150,31 @@ services:
         condition: service_completed_successfully
     restart: on-failure
 
+  history:
+    build: ../services/history
+    environment:
+      HISTORY_DSN: postgresql://fraud_history@postgres:5432/fraudstream
+      PGPASSWORD: ${HISTORY_DB_PASSWORD:-local-history}
+    volumes:
+      - lake:/lake
+    depends_on:
+      evidence-schema:
+        condition: service_completed_successfully
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "test", "-s", "/lake/latest.json"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   ui:
     build: ../services/ui
     environment:
       FRAUDSTREAM_API_URL: http://api:8000
       API_DEMO_TOKEN: ${API_DEMO_TOKEN:-fraudstream-local-demo}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8501:8501"
 
@@ -151,3 +191,4 @@ volumes:
   kafka-data:
   pgdata:
   checkpoints:
+  lake:

@@ -2,7 +2,7 @@ import json
 import os
 import subprocess
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -30,10 +30,25 @@ def test_transactions_replay_and_rejections():
     api = os.getenv("FRAUDSTREAM_TEST_API", "http://localhost:8000")
     dsn = os.getenv("FRAUDSTREAM_TEST_DSN", "postgresql://fraud:fraud@localhost:5432/fraudstream")
     headers = {"Authorization": f"Bearer {os.getenv('API_DEMO_TOKEN', 'fraudstream-local-demo')}"}
+
+    def ready():
+        try:
+            return httpx.get(f"{api}/health/ready", timeout=3).status_code == 200
+        except httpx.TransportError:
+            return False
+
+    eventually(ready)
+    recent = httpx.get(f"{api}/v1/decisions", params={"limit": 1}, headers=headers, timeout=5)
+    recent.raise_for_status()
+    overview = httpx.get(f"{api}/v1/reports/overview", headers=headers, timeout=5)
+    overview.raise_for_status()
+    initial_decisions = sum(overview.json()["actions"].values())
+    start = datetime.now(timezone.utc)
+    if rows := recent.json()["items"]:
+        start = max(start, datetime.fromisoformat(rows[0]["event_time"]) + timedelta(seconds=1))
     run = uuid4()
     account = f"e2e-{run}"
-    start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    generated = list(generate(run.int, 100, start))
+    generated = list(generate(run.int, 100, start.isoformat()))
     records = [record["transaction"] for record in generated]
     for tx in records:
         tx["account_id"] = account
@@ -70,12 +85,6 @@ def test_transactions_replay_and_rejections():
                    WHERE account_id = %s""", (account,),
             ).fetchone()[0]
 
-    def ready():
-        try:
-            return httpx.get(f"{api}/health/ready", timeout=3).status_code == 200
-        except httpx.TransportError:
-            return False
-
     seen = set()
 
     def observed_rejections():
@@ -101,7 +110,6 @@ def test_transactions_replay_and_rejections():
             )
 
     try:
-        eventually(ready)
         for tx in records:
             send(tx)
         for item in generated:
@@ -126,12 +134,49 @@ def test_transactions_replay_and_rejections():
         assert decision.status_code == 200
         assert decision.json()["account_id"] == account
         assert decision.json()["features"]["count_prior_5m"] == 99
+        lookup = httpx.get(
+            f"{api}/v1/decisions", headers=headers,
+            params={"q": records[-1]["transaction_id"][:12].upper(), "limit": 2}, timeout=5,
+        )
+        lookup.raise_for_status()
+        assert [item["decision_id"] for item in lookup.json()["items"]] == [decision_id]
+
+        def case_page(cursor=None):
+            params = {"q": account, "status": "OPEN", "limit": 2}
+            if cursor is not None:
+                params["cursor"] = cursor
+            response = httpx.get(f"{api}/v1/cases", headers=headers, params=params, timeout=5)
+            response.raise_for_status()
+            return response.json()
+
+        first = case_page()
+        assert first["next_cursor"] is not None
+        cases = first["items"] + case_page(first["next_cursor"])["items"]
+        assert len({item["case_id"] for item in cases}) == 4
+        assert all(item["account_id"] == account for item in cases)
+        scores = [item["risk_score"] for item in cases]
+        assert scores == sorted(scores, reverse=True)
+
         report = httpx.get(f"{api}/v1/reports/reconciliation", headers=headers, timeout=5)
         assert report.status_code == 200
         assert report.json()["raw_records"] >= 203
+        with psycopg.connect(dsn) as connection:
+            assert connection.execute("""
+                SELECT has_table_privilege('fraud_history', 'decisions', 'INSERT'),
+                       has_column_privilege('fraud_api', 'stream_evidence', 'payload_bytes', 'SELECT')
+            """).fetchone() == (False, False)
 
         if os.getenv("FRAUDSTREAM_TEST_RESTART") == "1":
             verify_checkpoint_recovery(send, flush, count, records, api, headers)
+
+        def history_published():
+            history = httpx.get(f"{api}/v1/reports/history", headers=headers, timeout=5)
+            if not history.is_success:
+                return False
+            snapshot = history.json()
+            return snapshot["decisions"] >= initial_decisions + len(records) and bool(snapshot["hourly"])
+
+        eventually(history_published)
     finally:
         consumer.close()
         producer.close()

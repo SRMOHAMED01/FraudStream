@@ -1,4 +1,4 @@
-.PHONY: up demo seed down test test-stream
+.PHONY: up demo seed down test test-stream benchmark
 up:
 	docker compose -f infra/compose.yml up -d --build
 
@@ -17,3 +17,6 @@ test:
 
 test-stream:
 	python -m pytest -q tests/e2e --run-live
+
+benchmark:
+	python -m benchmarks.capacity --count 500
